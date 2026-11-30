@@ -1,0 +1,88 @@
+# Dependencies — root workspace and every module (frontend, api-service, packages/*)
+node_modules/
+.pnp.*
+.pnpm-store/
+.yarn/
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+
+# Frontend (Next.js)
+frontend/.next/
+frontend/out/
+frontend/.vercel/
+frontend/.swc/
+frontend/*.tsbuildinfo
+
+# API service and shared packages (TypeScript build output)
+api-service/dist/
+api-service/build/
+packages/*/dist/
+packages/*/build/
+*.tsbuildinfo
+
+# Turborepo
+.turbo/
+
+# Prisma
+packages/db/prisma/*.db
+packages/db/prisma/*.db-journal
+packages/db/src/generated/
+
+# Environment and secrets — commit *.example only
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.yaml
+secrets.yml
+*-secrets.yaml
+!*-secrets.example.yaml
+kubeconfig
+*.kubeconfig
+
+# Helm packaged charts and local render output
+*.tgz
+infra/helm/**/charts/
+infra/helm/**/tmp/
+
+# Logs, coverage, caches
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+coverage/
+.nyc_output/
+.eslintcache
+.cache/
+*.pid
+*.seed
+
+# Local data volumes (Postgres, Redis, Lago, LiteLLM)
+.data/
+data/
+tmp/
+temp/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors
+.idea/
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json

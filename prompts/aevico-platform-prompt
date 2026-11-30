@@ -1,0 +1,92 @@
+# Role & Objective
+You are a Principal Full-Stack & Cloud Infrastructure Engineer. Scaffold and implement the public **`aevico/platform`** monorepo (`://github.com`) starting from a **clean, bare Kubernetes cluster**.
+
+## Phase 1 Scope (Build & Ship First)
+1. **Core Unified Platform (`frontend/` + `api-service/`):**
+   - Bring our existing Aevico frontend UI (which already includes both the Aevico Intelligence pages and Token Factory console UI) and backend `api-service` into this monorepo.
+   - Implement end-to-end **Authentication, Organization Onboarding, RBAC Authorization, Unified API Keys (`sk-aevico-...`), Dual Usage Metering** (regular platform API calls + LLM prompt/completion tokens), and **Prepaid Wallet Billing** (Lago + Stripe USD + Razorpay INR/GST).
+2. **Base Kubernetes Infrastructure (`infra/k8s/`):**
+   - Install **Envoy Gateway** (`gateway.envoyproxy.io`) from scratch via Helm as the cluster ingress controller.
+   - Deploy **PostgreSQL**, **Redis**, **LiteLLM Proxy** (for virtual API keys, token budgets, and usage metering), and self-hosted **Lago** (for prepaid wallets & invoicing).
+3. **Modular Future Plug-Ins (Stubs & Clean Interfaces Ready):**
+   - Keep clean Kubernetes service endpoints and Envoy `HTTPRoute` / `InferencePool` hooks ready so we can plug in **`vLLM` + `llm-d`** (once GPU nodes are attached) and our private microservices (`intelligence-spine`, `threat-guardrails`, `finops-engine` via `ghcr.io/aevico/*`) without refactoring auth, keys, or billing.
+
+---
+
+# Part 1: Monorepo Directory Structure (`platform/`)
+
+```text
+platform/
+├── frontend/                                   # Next.js 15 App Router (Public Site + Unified Console UI)
+│   ├── app/
+│   │   ├── (marketing)/                        # Public Pages (aevico.com, /token-factory, /pricing)
+│   │   ├── (auth)/                             # Login, Signup, Organization Onboarding
+│   │   ├── (console)/                          # Authenticated Unified Dashboard
+│   │   │   ├── layout.tsx                      # Sidebar switcher: Intelligence Spine vs. Token Factory
+│   │   │   ├── overview/page.tsx               # Unified wallet balance, API calls & token usage KPIs
+│   │   │   ├── token-factory/                  # Existing Token Factory UI views (Playground, Dedicated, FinOps, Guardrails)
+│   │   │   ├── api-keys/page.tsx               # Unified Key Manager (scopes: platform:*, inference:*)
+│   │   │   └── billing/page.tsx                # Prepaid Wallet (USD/INR), Lago Invoices & Top-Up buttons
+│   │   └── api/auth/[...nextauth]/route.ts     # Auth.js session & JWT issuer
+│   ├── Dockerfile
+│   └── package.json
+├── api-service/                                # Dedicated Backend API Service (Node.js/Fastify or NestJS/Express)
+│   ├── src/
+│   │   ├── routes/
+│   │   │   ├── onboarding.ts                   # Creates Org -> provisions Lago Customer + Wallet + default LiteLLM user
+│   │   │   ├── keys.ts                         # Generates sk-aevico-... -> stores hash in Postgres/Redis + syncs to LiteLLM /key/generate
+│   │   │   ├── usage.ts                        # Unified usage query (regular API calls + LLM token spend)
+│   │   │   ├── v1/nexus.ts                     # Example metered regular platform API route
+│   │   │   └── webhooks/
+│   │   │       ├── lago.ts                     # Low-balance alert -> disables API keys in Redis & LiteLLM when balance <= 0
+│   │   │       ├── stripe.ts                   # USD top-up -> credits Lago wallet & updates LiteLLM max_budget
+│   │   │       └── razorpay.ts                 # INR/UPI + GST top-up -> credits Lago wallet & LiteLLM max_budget
+│   │   ├── middleware/
+│   │   │   ├── auth-rbac.ts                    # Validates JWT session or sk-aevico-... key + checks RBAC/scopes
+│   │   │   └── meter-api-call.ts               # Increments Redis counter for regular API calls
+│   │   └── workers/
+│   │       └── flush-usage-to-lago.ts          # Flushes batched Redis API call counts to Lago every 60s
+│   ├── Dockerfile
+│   └── package.json
+├── packages/
+│   ├── db/                                     # Prisma Schema & Client (@aevico/db)
+│   ├── billing-sdk/                            # Lago + LiteLLM + Dual Usage Metering SDK (@aevico/billing-sdk)
+│   └── shared-types/                           # Shared TypeScript interfaces & RBAC permission constants
+├── infra/
+│   ├── k8s/
+│   │   ├── 00-install-envoy-gateway.sh         # Helm install script for Envoy Gateway CRDs & controller on bare K8s
+│   │   ├── 01-namespace-secrets.example.yaml   # Public-safe Secrets template + ghcr-pull-secret stub
+│   │   ├── 02-postgres-redis.yaml              # Shared Postgres (aevico, litellm, lago DBs) + Redis
+│   │   ├── 03-litellm.yaml                     # LiteLLM Proxy + ConfigMap (ready for vLLM/llm-d upstream)
+│   │   ├── 04-lago.yaml                        # Self-hosted Lago Billing (API, Worker, Clock, Front)
+│   │   ├── 05-gateway-routes.yaml              # Envoy Gateway + HTTPRoutes (/ -> frontend, /api -> api-service, /v1 -> litellm)
+│   │   ├── 06-apps.yaml                        # Deployments & Services for frontend and api-service
+│   │   └── 07-future-addons.example.yaml       # Modular templates for vLLM + llm-d InferencePool & private ghcr.io microservices
+│   └── scripts/
+│       └── bootstrap-lago-metrics.sh           # Seeds Lago billable metrics: aevico_api_calls, input_tokens, output_tokens
+├── .env.example
+├── .gitignore
+├── LICENSE                                     # Apache 2.0
+├── docker-compose.dev.yml                      # Local dev stack (Postgres, Redis, LiteLLM, Lago)
+├── package.json                                # pnpm + Turborepo workspace root
+└── README.md
+```
+
+---
+
+# Part 2: Key Architectural Rules
+1. **Clean Separation of `frontend` and `api-service`:**
+   - `frontend/` handles UI rendering and Auth.js login sessions.
+   - `api-service/` handles all core business logic: user/org onboarding, RBAC enforcement, `sk-aevico-...` API key generation, Redis API call metering, and Lago/Stripe/Razorpay billing webhooks.
+2. **Token Factory API Keys Ready From Day 1:**
+   - Even before GPU workers are attached, creating an API key in `api-service` provisions a real virtual key in **LiteLLM** (`POST /key/generate`) synced with the user's **Lago** prepaid wallet—and LiteLLM can point to a mock/upstream OpenAI endpoint in dev until `vLLM` + `llm-d` is plugged in via `07-future-addons.example.yaml`.
+3. **Public-Repo Safe:**
+   - Zero hardcoded secrets, tokens, or cluster IPs. Use `.env.example` and `01-namespace-secrets.example.yaml` everywhere.
+
+# Execution Order
+Generate the repository cleanly in 5 batches:
+1. Root configs (`package.json`, `turbo.json`, `.env.example`, `.gitignore`, `LICENSE`, `docker-compose.dev.yml`) + `packages/db/prisma/schema.prisma`.
+2. `packages/shared-types` and `packages/billing-sdk` (`lago-client.ts`, `litellm-client.ts`).
+3. `api-service/` (onboarding, RBAC middleware, unified API keys, Redis metering worker, and Lago/Stripe/Razorpay webhooks).
+4. `frontend/` integration structure (auth wiring, API key management, billing wallet view, and Token Factory UI hooks).
+5. `infra/k8s/00-*.sh` through `07-*.yaml` + `bootstrap-lago-metrics.sh` + step-by-step `README.md`.
