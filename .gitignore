@@ -71,6 +71,7 @@ coverage/
 data/
 tmp/
 temp/
+infra/.local/
 
 # OS
 .DS_Store

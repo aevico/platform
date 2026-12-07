@@ -1,0 +1,6 @@
+apiVersion: v2
+name: aevico-platform
+description: Aevico shared Gateway, issuer, and platform routes
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

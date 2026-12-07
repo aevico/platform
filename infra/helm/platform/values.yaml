@@ -1,0 +1,507 @@
+# One values file. infra/scripts/bootstrap.sh reads the install sections
+# and helm-installs those charts, then installs this chart.
+
+global:
+  imagePullPolicy: IfNotPresent
+
+edge:
+  # kind maps nodePort 30080 to this host port. See infra/kind/cluster.yaml.
+  publicHTTPURL: http://localhost:8080
+
+gatewayApi:
+  version: v1.7.0
+  channel: standard
+
+inferenceExtension:
+  version: v1.6.0
+  manifest: https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.0/v1-manifests.yaml
+
+localPath:
+  enabled: true
+  manifest: https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+
+namespaces:
+  - name: aevico-gateway
+
+certManager:
+  install:
+    enabled: true
+    release: cert-manager
+    namespace: cert-manager
+    chart: oci://quay.io/jetstack/charts/cert-manager
+    version: v1.21.3
+    wait: pod -l app.kubernetes.io/instance=cert-manager
+    helmValues:
+      crds:
+        enabled: true
+  clusterIssuer:
+    enabled: true
+    name: letsencrypt-prod
+    email: ravi@aevico.com
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            serviceType: ClusterIP
+            parentRefs:
+              - name: aevico-public
+                namespace: aevico-gateway
+                kind: Gateway
+                group: gateway.networking.k8s.io
+
+certificate:
+  enabled: false
+  name: aevico-public
+  namespace: aevico-gateway
+  spec:
+    secretName: aevico-public-tls
+    issuerRef:
+      name: letsencrypt-prod
+      kind: ClusterIssuer
+    dnsNames: []
+
+envoyGateway:
+  install:
+    enabled: true
+    release: envoy-gateway
+    namespace: envoy-gateway-system
+    chart: oci://docker.io/envoyproxy/gateway-helm
+    crdsChart: oci://docker.io/envoyproxy/gateway-crds-helm
+    version: v1.10.0
+    wait: deployment/envoy-gateway
+    helmValues: {}
+
+envoyProxy:
+  enabled: true
+  name: aevico-proxy
+  namespace: aevico-gateway
+  spec:
+    provider:
+      type: Kubernetes
+      kubernetes:
+        envoyDeployment:
+          pod:
+            nodeSelector:
+              kubernetes.io/hostname: platform-lab-control-plane
+            tolerations:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+                effect: NoSchedule
+          patch:
+            type: StrategicMerge
+            value:
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: envoy
+                        ports:
+                          - name: http-80
+                            containerPort: 10080
+                            hostPort: 30080
+                            protocol: TCP
+                          - name: https-443
+                            containerPort: 443
+                            hostPort: 30443
+                            protocol: TCP
+        envoyService:
+          type: ClusterIP
+
+gatewayClass:
+  enabled: true
+  name: aevico
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: aevico-proxy
+    namespace: aevico-gateway
+
+gateway:
+  enabled: true
+  name: aevico-public
+  namespace: aevico-gateway
+  spec:
+    gatewayClassName: aevico
+    listeners:
+      - name: http
+        protocol: HTTP
+        port: 80
+        allowedRoutes:
+          namespaces:
+            from: All
+      - name: https
+        protocol: HTTPS
+        port: 443
+        tls:
+          mode: Terminate
+          certificateRefs:
+            - name: aevico-public-tls
+              kind: Secret
+        allowedRoutes:
+          namespaces:
+            from: All
+
+auth:
+  # Envoy OIDC protects the portal route. Keycloak is the identity provider.
+  # Google and Microsoft are configured inside Keycloak, not inside Envoy.
+  oidc:
+    enabled: false
+    name: portal-oidc
+    namespace: aevico
+    targetRefs:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: frontend
+    oidc:
+      provider:
+        issuer: http://localhost:8080/auth/realms/aevico
+      clientID: aevico-portal
+      clientSecret:
+        name: aevico-portal-oidc
+      redirectURL: http://localhost:8080/oauth2/callback
+      logoutPath: /logout
+
+httpRoutes:
+  - enabled: true
+    name: frontend
+    namespace: aevico
+    spec:
+      parentRefs:
+        - name: aevico-public
+          namespace: aevico-gateway
+          sectionName: http
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /
+          backendRefs:
+            - name: frontend
+              port: 3000
+  # The portal's Next.js handlers own /api and call api-service in-cluster.
+  # A public /api route would skip those handlers. PolyFeed's own HTTP API is /v1,
+  # and that public prefix belongs to LiteLLM.
+  - enabled: false
+    name: api-service
+    namespace: aevico
+    spec:
+      parentRefs:
+        - name: aevico-public
+          namespace: aevico-gateway
+          sectionName: http
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /api
+          backendRefs:
+            - name: api-service
+              port: 8080
+  - enabled: true
+    name: litellm
+    namespace: aevico
+    spec:
+      parentRefs:
+        - name: aevico-public
+          namespace: aevico-gateway
+          sectionName: http
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /v1
+          backendRefs:
+            - name: litellm
+              port: 4000
+  - enabled: true
+    name: keycloak
+    namespace: aevico
+    spec:
+      parentRefs:
+        - name: aevico-public
+          namespace: aevico-gateway
+          sectionName: http
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /auth
+          backendRefs:
+            - name: keycloak
+              port: 8080
+
+postgres:
+  enabled: true
+  auth:
+    existingSecret: aevico-postgres
+    passwordKey: postgres-password
+  install:
+    enabled: true
+    release: postgres
+    namespace: aevico
+    chart: oci://registry-1.docker.io/bitnamicharts/postgresql
+    version: 16.7.27
+    wait: pod -l app.kubernetes.io/instance=postgres
+    helmValues:
+      fullnameOverride: postgres
+      global:
+        security:
+          allowInsecureImages: true
+      image:
+        registry: docker.io
+        repository: bitnamilegacy/postgresql
+      auth:
+        database: aevico
+        existingSecret: aevico-postgres
+        secretKeys:
+          adminPasswordKey: postgres-password
+      primary:
+        persistence:
+          size: 10Gi
+        initdb:
+          scripts:
+            create-databases.sql: |
+              CREATE DATABASE litellm;
+              CREATE DATABASE keycloak;
+              CREATE DATABASE polyfeed;
+
+redis:
+  enabled: true
+  auth:
+    existingSecret: aevico-redis
+    passwordKey: redis-password
+  install:
+    enabled: true
+    release: redis
+    namespace: aevico
+    chart: oci://registry-1.docker.io/bitnamicharts/redis
+    version: 22.0.7
+    wait: pod -l app.kubernetes.io/instance=redis
+    helmValues:
+      fullnameOverride: redis
+      architecture: standalone
+      global:
+        security:
+          allowInsecureImages: true
+      image:
+        registry: docker.io
+        repository: bitnamilegacy/redis
+      auth:
+        enabled: true
+        existingSecret: aevico-redis
+        existingSecretPasswordKey: redis-password
+      master:
+        persistence:
+          size: 2Gi
+
+nats:
+  enabled: true
+  install:
+    enabled: true
+    release: nats
+    namespace: aevico
+    repoName: nats
+    repoURL: https://nats-io.github.io/k8s/helm/charts
+    chart: nats/nats
+    version: 2.15.3
+    wait: pod -l app.kubernetes.io/instance=nats
+    helmValues:
+      config:
+        cluster:
+          enabled: false
+          replicas: 1
+        jetstream:
+          enabled: true
+          fileStore:
+            pvc:
+              enabled: true
+              size: 2Gi
+
+litellm:
+  enabled: true
+  namespace: aevico
+  replicaCount: 1
+  image:
+    repository: ghcr.io/berriai/litellm
+    tag: main-stable
+  port: 4000
+  secretName: aevico-litellm
+  args:
+    - --port
+    - "4000"
+    - --config
+    - /etc/litellm/config.yaml
+  redis:
+    host: redis-master
+    port: "6379"
+    existingSecret: aevico-redis
+    passwordKey: redis-password
+  config: |
+    model_list: []
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+      database_url: os.environ/DATABASE_URL
+
+llmD:
+  # Router and InferencePool only. vLLM model pods are not created.
+  install:
+    enabled: true
+    release: llm-d
+    namespace: aevico
+    chart: oci://ghcr.io/llm-d/charts/llm-d-router-gateway
+    version: v0.10.0
+    wait: ""
+    helmValues:
+      provider:
+        name: none
+      httpRoute:
+        create: false
+      router:
+        modelServers:
+          matchLabels:
+            app: aevico-vllm
+
+keycloak:
+  enabled: true
+  namespace: aevico
+  replicaCount: 1
+  image:
+    repository: quay.io/keycloak/keycloak
+    tag: "26.4.2"
+  port: 8080
+  relativePath: /auth
+  hostname: http://localhost:8080/auth
+  hostnamePort: "8080"
+  hostnameStrict: "false"
+  args:
+    - start
+  database:
+    url: jdbc:postgresql://postgres:5432/keycloak
+    username: postgres
+    existingSecret: aevico-postgres
+    passwordKey: postgres-password
+  admin:
+    existingSecret: aevico-keycloak
+    usernameKey: username
+    passwordKey: password
+  realm: aevico
+  portalClientId: aevico-portal
+  portalUser:
+    email: demo@aevico.com
+    existingSecret: aevico-portal-user
+    passwordKey: password
+  registrationAllowed: true
+  identityProviders:
+    google:
+      enabled: true
+      existingSecret: aevico-idp-google
+      clientIdKey: client-id
+      clientSecretKey: client-secret
+    microsoft:
+      enabled: false
+      existingSecret: aevico-idp-microsoft
+      clientIdKey: client-id
+      clientSecretKey: client-secret
+
+# Images are built from the polyfeed submodule by infra/scripts/build-apps.sh.
+# Routes stay off until those images are loaded into the cluster.
+services:
+  frontend:
+    enabled: true
+    name: frontend
+    namespace: aevico
+    build:
+      context: polyfeed
+      dockerfile: Dockerfile.aevico
+    image:
+      repository: aevico/frontend
+      tag: local
+    replicaCount: 1
+    port: 3000
+    probe:
+      path: /
+    env:
+      AEVICO_API_BASE_URL: http://api-service:8080
+      AEVICO_WEB_URL: http://localhost:8080
+      KEYCLOAK_PUBLIC_ISSUER: http://localhost:8080/auth/realms/aevico
+      KEYCLOAK_CLIENT_ID: aevico-portal
+      KEYCLOAK_IDP_GOOGLE: "true"
+      KEYCLOAK_IDP_MICROSOFT: "false"
+  api-service:
+    enabled: true
+    name: api-service
+    namespace: aevico
+    build:
+      context: polyfeed
+      dockerfile: Dockerfile
+      target: api
+    image:
+      repository: aevico/api-service
+      tag: local
+    replicaCount: 1
+    port: 8080
+    probe:
+      path: /healthz
+    env:
+      APP_ENV: development
+      HTTP_PORT: "8080"
+      NATS_URL: nats://nats:4222
+      AEVICO_WEB_URL: http://localhost:8080
+      BILLING_PROVIDER: none
+      KEYCLOAK_BASE_URL: http://keycloak:8080/auth
+      KEYCLOAK_REALM: aevico
+      KEYCLOAK_ADMIN_USERNAME: admin
+      KEYCLOAK_TOKEN_URL: http://keycloak:8080/auth/realms/aevico/protocol/openid-connect/token
+      KEYCLOAK_CLIENT_ID: aevico-portal
+      EMAIL_PROVIDER: resend
+      EMAIL_FROM: "Aevico <noreply@aevico.com>"
+      EMAIL_RESEND_COOLDOWN_SECONDS: "60"
+      TENANT_WORKLOAD_ENABLED: "true"
+      TENANT_WORKLOAD_NAMESPACE: aevico
+    serviceAccountName: api-service
+    secretEnv:
+      DATABASE_URL:
+        name: aevico-polyfeed
+        key: database-url
+      KEYCLOAK_CLIENT_SECRET:
+        name: aevico-portal-oidc
+        key: client-secret
+      KEYCLOAK_ADMIN_PASSWORD:
+        name: aevico-keycloak
+        key: password
+      RESEND_API_KEY:
+        name: aevico-resend
+        key: api-key
+
+lago:
+  enabled: false
+
+outboxWorker:
+  enabled: true
+  namespace: aevico
+  image:
+    repository: aevico/outbox-worker
+    tag: local
+  appEnv: development
+  natsURL: nats://nats:4222
+  databaseSecret: aevico-polyfeed
+  databaseSecretKey: database-url
+
+tenantOperator:
+  enabled: true
+  namespace: aevico
+  watchNamespace: aevico
+  image:
+    repository: aevico/tenant-operator
+    tag: local
+  fetcherImage: aevico/fetcher:local
+  translatorImage: aevico/translator:local
+  automationImage: aevico/automation-worker:local
+  databaseSecret: aevico-polyfeed
+  databaseSecretKey: database-url
+  databaseHost: postgres.aevico.svc.cluster.local
+  natsURL: nats://nats.aevico.svc.cluster.local:4222
+  appEnv: development

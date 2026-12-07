@@ -1,0 +1,15 @@
+{{- $auth := .Values.auth.oidc }}
+{{- if $auth.enabled }}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ $auth.name }}
+  namespace: {{ $auth.namespace }}
+  labels:
+    {{- include "aevico.labels" $ | nindent 4 }}
+spec:
+  targetRefs:
+    {{- toYaml $auth.targetRefs | nindent 4 }}
+  oidc:
+    {{- toYaml $auth.oidc | nindent 4 }}
+{{- end }}

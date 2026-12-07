@@ -1,0 +1,12 @@
+{{- $proxy := .Values.envoyProxy }}
+{{- if $proxy.enabled }}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: {{ $proxy.name }}
+  namespace: {{ $proxy.namespace }}
+  labels:
+    {{- include "aevico.labels" $ | nindent 4 }}
+spec:
+  {{- toYaml $proxy.spec | nindent 2 }}
+{{- end }}

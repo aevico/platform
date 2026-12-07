@@ -1,0 +1,12 @@
+{{- $gw := .Values.gateway }}
+{{- if $gw.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $gw.name }}
+  namespace: {{ $gw.namespace }}
+  labels:
+    {{- include "aevico.labels" $ | nindent 4 }}
+spec:
+  {{- toYaml $gw.spec | nindent 2 }}
+{{- end }}

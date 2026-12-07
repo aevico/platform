@@ -1,0 +1,12 @@
+{{- $cert := .Values.certificate }}
+{{- if and $cert.enabled $cert.spec.dnsNames }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $cert.name }}
+  namespace: {{ $cert.namespace }}
+  labels:
+    {{- include "aevico.labels" $ | nindent 4 }}
+spec:
+  {{- toYaml $cert.spec | nindent 2 }}
+{{- end }}

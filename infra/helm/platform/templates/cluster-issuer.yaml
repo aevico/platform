@@ -1,0 +1,17 @@
+{{- $issuer := .Values.certManager.clusterIssuer }}
+{{- if $issuer.enabled }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $issuer.name }}
+  labels:
+    {{- include "aevico.labels" $ | nindent 4 }}
+spec:
+  acme:
+    email: {{ $issuer.email | quote }}
+    server: {{ $issuer.server | quote }}
+    privateKeySecretRef:
+      name: {{ $issuer.privateKeySecretRef.name }}
+    solvers:
+      {{- toYaml $issuer.solvers | nindent 6 }}
+{{- end }}

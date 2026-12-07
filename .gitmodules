@@ -1,0 +1,4 @@
+[submodule "polyfeed"]
+	path = polyfeed
+	url = git@github.com:fyviro/PolyFeed.git
+	branch = main
