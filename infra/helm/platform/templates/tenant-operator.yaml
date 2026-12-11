@@ -20,6 +20,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["platform.aevico.com"]
     resources: ["tenantworkloads"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -89,4 +95,12 @@ spec:
               value: {{ .Values.tenantOperator.natsURL | quote }}
             - name: APP_ENV
               value: {{ .Values.tenantOperator.appEnv | quote }}
+            - name: SITE_API_BASE_URL
+              value: {{ .Values.tenantOperator.siteAPIBaseURL | default "http://api-service.aevico.svc.cluster.local:8080" | quote }}
+            - name: GATEWAY_NAME
+              value: {{ .Values.tenantOperator.gatewayName | default "aevico-public" | quote }}
+            - name: GATEWAY_NAMESPACE
+              value: {{ .Values.tenantOperator.gatewayNamespace | default "aevico-gateway" | quote }}
+            - name: GATEWAY_SECTION
+              value: {{ .Values.tenantOperator.gatewaySection | default "http" | quote }}
 {{- end }}

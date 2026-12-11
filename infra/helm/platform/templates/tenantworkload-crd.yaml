@@ -32,6 +32,21 @@ spec:
                 tenantName:
                   type: string
                   minLength: 1
+                app:
+                  type: object
+                  properties:
+                    image:
+                      type: string
+                    siteURL:
+                      type: string
+                    apiKeySecret:
+                      type: string
+                    pullSecret:
+                      type: string
+                    registry:
+                      type: string
+                    registryUsername:
+                      type: string
             status:
               type: object
               properties:

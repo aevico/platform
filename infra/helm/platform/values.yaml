@@ -505,3 +505,7 @@ tenantOperator:
   databaseHost: postgres.aevico.svc.cluster.local
   natsURL: nats://nats.aevico.svc.cluster.local:4222
   appEnv: development
+  siteAPIBaseURL: http://api-service.aevico.svc.cluster.local:8080
+  gatewayName: aevico-public
+  gatewayNamespace: aevico-gateway
+  gatewaySection: http
